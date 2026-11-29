@@ -23,7 +23,7 @@ import org.cbihi.mrinormalizer.infrastructure.headless.F9WindowsComposition;
 
 /** UI dispatcher. Existing F9, EBO and FBO remain the only conversion authorities. */
 public final class GuiI1Execution {
-    public enum Route { F9_ONE_DICOM_SERIES, FBO_SEQUENTIAL_DICOM_BATCH, EBO_ONE_NIFTI, EBO_NIFTI_DIRECTORY }
+    public enum Route { F9_ONE_DICOM_SERIES, FBO_SEQUENTIAL_DICOM_BATCH, EBO_ONE_NIFTI, EBO_NIFTI_DIRECTORY, RECURSIVE_SEQUENTIAL_DICOM_BATCH }
     public enum State { VERIFIED, PARTIAL, REJECTED, FAILED, RECOVERY_REQUIRED, INTERRUPTED }
     public record Outcome(State state, Route route, String summary, Path outputRoot) {
         public Outcome { Objects.requireNonNull(state); Objects.requireNonNull(route);
@@ -184,11 +184,29 @@ public final class GuiI1Execution {
     }
 
     @FunctionalInterface public interface Progress { void onEvent(String text); }
+    /** Automatic root-to-root DICOM processing; each series still enters accepted F9. */
+    public Outcome executeRecursiveForGui(GuiI1Scanner.ScanResult scan, Path output,
+                                           Progress progress) {
+        try { return new GuiI1RecursiveForwardBatch(this).execute(scan, output, progress); }
+        catch (IOException | RuntimeException unexpected) {
+            return new Outcome(State.RECOVERY_REQUIRED, Route.RECURSIVE_SEQUENTIAL_DICOM_BATCH,
+                    "Recursive coordination or report uncertain; preserve the destination.", output);
+        }
+    }
+
+    Outcome executeRecursiveSeries(GuiI1Scanner.ScanResult scan, int index, Path destination,
+                                   Progress progress) throws IOException {
+        return execute(scan, List.of(index), destination, progress, true);
+    }
     public Outcome execute(GuiI1Scanner.ScanResult scan,List<Integer> selected,Path root) throws IOException {
         return execute(scan,selected,root,message->{});
     }
     public Outcome execute(GuiI1Scanner.ScanResult scan,List<Integer> selected,Path chosenOutput,
                            Progress progress) throws IOException {
+        return execute(scan, selected, chosenOutput, progress, false);
+    }
+    private Outcome execute(GuiI1Scanner.ScanResult scan,List<Integer> selected,Path chosenOutput,
+                            Progress progress, boolean recursiveUidNames) throws IOException {
         Route route=plan(scan,selected);
         Path output=validateOutput(scan,chosenOutput,route);
         if(Thread.currentThread().isInterrupted())return new Outcome(State.INTERRUPTED,route,"Interrupted before dispatch.",output);
@@ -207,11 +225,11 @@ public final class GuiI1Execution {
         if (scan.direction() == GuiI1Scanner.Direction.DICOM_TO_NIFTI) {
             try {
                 if (scan.snapshot() != null) GuiI1DicomPreparation.revalidate(scan.snapshot());
-                if (alreadyPrepared(scan,selected)) {
+                if (!recursiveUidNames && alreadyPrepared(scan,selected)) {
                     forward = selected.stream().map(i -> scan.candidates().get(i)).toList();
                 } else {
                     progress.onEvent("Preparing private copies of the selected DICOM objects");
-                    preparation = GuiI1DicomPreparation.prepare(scan, selected, output);
+                    preparation = GuiI1DicomPreparation.prepare(scan, selected, output, recursiveUidNames);
                     forward = preparation.candidates();
                 }
             } catch (IOException invalid) {
