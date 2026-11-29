@@ -143,6 +143,22 @@ final class GuiI1RecursiveForwardBatchTest {
         assertEquals(GuiI1Execution.State.REJECTED, result.state());
     }
 
+    @Test void entirelyUnsupportedRootCreatesARejectionReport() throws Exception {
+        Path in = input(), out = output();
+        var unsupported = new GuiI1Scanner.Candidate("unsupported", null, in, "1.2.9",
+                List.of("bad.dcm"), 1, false, "Unsupported multiframe");
+        var result = new GuiI1RecursiveForwardBatch((s,i,p,pr) -> {
+            throw new AssertionError("not reached");
+        }).execute(scan(in, unsupported), out, m -> {});
+        assertEquals(GuiI1Execution.State.REJECTED, result.state());
+        try (var reports = Files.list(out)) {
+            Path report = reports.filter(p -> p.getFileName().toString().startsWith(".pai-recursive-"))
+                    .findFirst().orElseThrow();
+            assertTrue(Files.readString(report).contains("Unsupported multiframe"));
+            assertTrue(Files.readString(report).contains("SKIPPED"));
+        }
+    }
+
     @Test void unsupportedSeriesIsReportedRatherThanSilentlyDispatched() throws Exception {
         Path in = input(), out = output();
         var unsupported = new GuiI1Scanner.Candidate("unsupported", null, in, "1.2.9",
@@ -217,8 +233,7 @@ final class GuiI1RecursiveForwardBatchTest {
         var scanned = new GuiI1Scanner().scan(GuiI1Scanner.Direction.DICOM_TO_NIFTI, in);
         assertEquals(1, scanned.candidates().size());
         assertTrue(scanned.candidates().getFirst().eligible());
-        var result = new GuiI1RecursiveForwardBatch(new GuiI1Execution())
-                .execute(scanned, out, message -> {});
+        var result = new GuiI1Execution().executeRecursiveForGui(scanned, out, message -> {});
         assertEquals(GuiI1Execution.State.VERIFIED, result.state(), result.summary());
         Path nifti = out.resolve("Patient_003/Visit_01/T2/series-2.25.401.nii");
         assertTrue(Files.isRegularFile(nifti));
