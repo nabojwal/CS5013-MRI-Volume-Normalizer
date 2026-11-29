@@ -99,6 +99,14 @@ public final class GuiI1RecursiveForwardBatch {
 
         jobs.sort(Comparator.comparing(Job::relative).thenComparing(Job::uid));
         if (jobs.isEmpty()) {
+            // Even a fully ineligible scan needs an auditable per-series rejection record.
+            try {
+                Path report = writeReport(output, entries);
+                progress.onEvent("Series report: " + report);
+            } catch (IOException | RuntimeException uncertain) {
+                return new GuiI1Execution.Outcome(GuiI1Execution.State.RECOVERY_REQUIRED, route,
+                        "No eligible series; rejection report publication uncertain.", output);
+            }
             return new GuiI1Execution.Outcome(GuiI1Execution.State.REJECTED, route,
                     "No executable conventional MR DICOM series within the bounded discovery profile.",
                     output);
