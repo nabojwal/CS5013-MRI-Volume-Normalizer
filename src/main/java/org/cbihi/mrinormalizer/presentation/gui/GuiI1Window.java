@@ -81,10 +81,9 @@ public final class GuiI1Window extends JFrame {
             return column == 0 ? Boolean.class : String.class;
         }
         @Override public boolean isCellEditable(int row, int column) {
-            return !busy && column == 0 && scan != null
-                    && scan.kind() == GuiI1Scanner.InputKind.DICOM_PREPARED_PARENT
-                    && row >= 0 && row < scan.candidates().size()
-                    && scan.candidates().get(row).eligible();
+            // Forward directory conversion now automatically processes every eligible series.
+            // Avoid editable checkboxes that would misleadingly imply manual exclusions.
+            return false;
         }
     };
     private final JTable candidates = new JTable(rows) {
@@ -172,7 +171,7 @@ public final class GuiI1Window extends JFrame {
         fields.add(outputBrowse, browse2);
         sourceField.setHint("Select DICOM file or folder...");
         outputField.setHint("Select a qualified output directory...");
-        sourceField.setToolTipText("Choose a DICOM folder, including nested or mixed conventional MR series; select up to 16 series");
+        sourceField.setToolTipText("Choose one DICOM root; all eligible nested MR series are processed automatically");
         outputField.setToolTipText("Choose an existing separate destination directory");
         sourceBrowse.setPreferredSize(new Dimension(104, 29));
         outputBrowse.setPreferredSize(new Dimension(104, 29));
@@ -328,10 +327,10 @@ public final class GuiI1Window extends JFrame {
     private void directionChanged() {
         sourceLabel.setText(reverse() ? "Input file/folder:" : "Input folder:");
         sourceField.setToolTipText(reverse() ? "Select one .nii/.nii.gz file or a flat directory"
-                : "Select a DICOM folder; series and instance counts are discovered automatically");
+                : "Select a DICOM root; all eligible nested series will be converted automatically");
         inspectionHeading.setText(reverse() ? "Selected NIfTI inputs" : "Selected series");
         sourceField.setHint(reverse() ? "Select a .nii/.nii.gz file or input folder..."
-                : "Select a folder containing DICOM series...");
+                : "Select DICOM input root (nested folders supported)...");
         outputField.setHint(reverse() ? "Select DICOM output parent directory..."
                 : "Select a qualified output directory...");
         candidates.getColumnModel().getColumn(1).setHeaderValue(reverse() ? "File" : "Directory");
@@ -386,7 +385,7 @@ public final class GuiI1Window extends JFrame {
     private void updateActionState() {
         convertButton.setEnabled(!busy && !java.util.Objects.equals(verifiedSelection,selectionIdentity()) && scan != null && !selectedIndices().isEmpty()
                 && selectedIndices().stream().allMatch(i -> scan.candidates().get(i).eligible())
-                && (reverse() || selectedIndices().size() <= 16)
+                && (reverse() || Files.isDirectory(scan.input()) || selectedIndices().size() <= 16)
                 && validDestinationPresent() && (!reverse() || evaluationAck.isSelected()));
         closeButton.setEnabled(!busy);
     }
@@ -493,12 +492,16 @@ public final class GuiI1Window extends JFrame {
                 try {
                     GuiI1Scanner.ScanResult result = get();
                     scan = result;
-                    boolean checkboxSelected = reverse() || result.candidates().size() == 1;
+                    boolean checkboxSelected = reverse()
+                            || result.direction() == GuiI1Scanner.Direction.DICOM_TO_NIFTI;
                     rows.setRowCount(0);
                     for (var candidate : result.candidates()) {
                         String name = result.direction() == GuiI1Scanner.Direction.DICOM_TO_NIFTI
-                                ? candidate.childName() == null ? candidate.label() : candidate.childName()
+                                ? Files.isDirectory(result.input())
+                                    ? result.input().relativize(candidate.directory()).toString()
+                                    : candidate.label()
                                 : candidate.memberNames().getFirst();
+                        if (name.isBlank()) name = "(input root)";
                         String identity = result.direction() == GuiI1Scanner.Direction.DICOM_TO_NIFTI
                                 ? candidate.seriesUid() : "NIfTI-1";
                         boolean usable = checkboxSelected && candidate.eligible();
@@ -512,8 +515,8 @@ public final class GuiI1Window extends JFrame {
                     long blocked = result.candidates().stream().filter(c -> !c.eligible()).count();
                     activity.setText("Discovered " + rows.getRowCount() + " candidate(s).\n"
                             + (reverse() ? "EBO directory mode includes every listed input."
-                            : blocked + " series not executable under current F9/FBO limits or folder layout. "
-                                    + "Hover over a row for details. Backend validation remains authoritative."));
+                            : (rows.getRowCount() - blocked) + " eligible for automatic recursive conversion; "
+                                    + blocked + " ineligible. Backend validation remains authoritative."));
                     status.setText("Inspection complete");
                 } catch (Exception unavailable) {
                     scan = null;
@@ -541,6 +544,10 @@ public final class GuiI1Window extends JFrame {
         status.setText("Converting");
         new SwingWorker<GuiI1Execution.Outcome, String>() {
             @Override protected GuiI1Execution.Outcome doInBackground() throws Exception {
+                if (snapshot.direction() == GuiI1Scanner.Direction.DICOM_TO_NIFTI
+                        && Files.isDirectory(snapshot.input())) {
+                    return execution.executeRecursiveForGui(snapshot, output, event -> publish(event));
+                }
                 return execution.executeForGui(snapshot, selected, output, event -> publish(event));
             }
             @Override protected void process(List<String> events) {
