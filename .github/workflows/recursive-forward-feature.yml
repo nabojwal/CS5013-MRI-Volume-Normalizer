@@ -21,5 +21,7 @@ jobs:
           cache: maven
       - name: Compile and run recursive forward tests
         run: mvn --batch-mode --no-transfer-progress -Dtest=GuiI1RecursiveForwardBatchTest test
-      - name: Run full Linux Maven regression
-        run: mvn --batch-mode --no-transfer-progress test
+      # EBO T06/T12 explicitly assert a native Windows UNC/symlink fixture.
+      # Preserve those tests unchanged; they require separate native Windows qualification.
+      - name: Run all Linux-compatible Maven regression tests
+        run: mvn --batch-mode --no-transfer-progress '-Dtest=*,!EboAcceptanceClosureTest#t06_*,!EboAcceptanceClosureTest#t12_*' test
