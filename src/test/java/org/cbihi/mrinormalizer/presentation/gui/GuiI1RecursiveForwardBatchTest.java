@@ -2,6 +2,12 @@ package org.cbihi.mrinormalizer.presentation.gui;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.VR;
+import org.dcm4che3.data.UID;
+import org.dcm4che3.io.DicomOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -185,5 +191,50 @@ final class GuiI1RecursiveForwardBatchTest {
         assertEquals(GuiI1Execution.State.PARTIAL, result.state());
         assertEquals(2, calls.get());
         assertTrue(Files.exists(out.resolve("b/series-1.2.4.nii")));
+    }
+
+    @Test void actualDicomPart10FilesAreDiscoveredAcrossNestedPatients() throws Exception {
+        Path in = input(), out = output();
+        Path t1 = Files.createDirectories(in.resolve("Patient_001/Session_01/T1"));
+        Path flair = Files.createDirectories(in.resolve("Patient_002/FLAIR"));
+        writeDicom(t1.resolve("image001"), "2.25.101", "2.25.201");
+        writeDicom(flair.resolve("image001.dcm"), "2.25.102", "2.25.202");
+        var scanned = new GuiI1Scanner().scan(GuiI1Scanner.Direction.DICOM_TO_NIFTI, in);
+        assertEquals(2, scanned.candidates().size());
+        assertTrue(scanned.candidates().stream().allMatch(GuiI1Scanner.Candidate::eligible));
+        var result = new GuiI1RecursiveForwardBatch(successful(new ArrayList<>()))
+                .execute(scanned, out, message -> {});
+        assertEquals(GuiI1Execution.State.VERIFIED, result.state());
+        assertTrue(Files.exists(out.resolve("Patient_001/Session_01/T1/series-2.25.201.nii")));
+        assertTrue(Files.exists(out.resolve("Patient_002/FLAIR/series-2.25.202.nii")));
+    }
+
+    private static void writeDicom(Path path, String sopUid, String seriesUid) throws Exception {
+        Attributes a = new Attributes();
+        a.setString(Tag.SOPClassUID, VR.UI, UID.MRImageStorage);
+        a.setString(Tag.SOPInstanceUID, VR.UI, sopUid);
+        a.setString(Tag.StudyInstanceUID, VR.UI, "2.25.100");
+        a.setString(Tag.SeriesInstanceUID, VR.UI, seriesUid);
+        a.setString(Tag.FrameOfReferenceUID, VR.UI, "2.25.300");
+        a.setString(Tag.Modality, VR.CS, "MR");
+        a.setInt(Tag.Rows, VR.US, 2);
+        a.setInt(Tag.Columns, VR.US, 2);
+        a.setString(Tag.PixelSpacing, VR.DS, "1", "1");
+        a.setString(Tag.ImageOrientationPatient, VR.DS, "1", "0", "0", "0", "1", "0");
+        a.setString(Tag.ImagePositionPatient, VR.DS, "0", "0", "0");
+        a.setString(Tag.SpacingBetweenSlices, VR.DS, "2");
+        a.setString(Tag.PhotometricInterpretation, VR.CS, "MONOCHROME2");
+        a.setInt(Tag.SamplesPerPixel, VR.US, 1);
+        a.setInt(Tag.BitsAllocated, VR.US, 16);
+        a.setInt(Tag.BitsStored, VR.US, 16);
+        a.setInt(Tag.HighBit, VR.US, 15);
+        a.setInt(Tag.PixelRepresentation, VR.US, 0);
+        a.setBytes(Tag.PixelData, VR.OW, new byte[] {1,0,2,0,3,0,4,0});
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DicomOutputStream dicom = new DicomOutputStream(bytes, UID.ExplicitVRLittleEndian)) {
+            dicom.writeFileMetaInformation(a.createFileMetaInformation(UID.ExplicitVRLittleEndian));
+            dicom.writeDataset(null, a);
+        }
+        Files.write(path, bytes.toByteArray());
     }
 }
