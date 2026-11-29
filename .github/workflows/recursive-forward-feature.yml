@@ -21,3 +21,5 @@ jobs:
           cache: maven
       - name: Compile and run recursive forward tests
         run: mvn --batch-mode --no-transfer-progress -Dtest=GuiI1RecursiveForwardBatchTest test
+      - name: Run full Linux Maven regression
+        run: mvn --batch-mode --no-transfer-progress test
