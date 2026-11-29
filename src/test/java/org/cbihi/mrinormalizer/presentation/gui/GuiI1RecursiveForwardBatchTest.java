@@ -209,7 +209,34 @@ final class GuiI1RecursiveForwardBatchTest {
         assertTrue(Files.exists(out.resolve("Patient_002/FLAIR/series-2.25.202.nii")));
     }
 
+    @Test void realF9BackendVerifiesAndPublishesANestedTwoSliceVolume() throws Exception {
+        Path in = input(), out = output();
+        Path series = Files.createDirectories(in.resolve("Patient_003/Visit_01/T2"));
+        writeDicom(series.resolve("slice001.dcm"), "2.25.301", "2.25.401", 0.0);
+        writeDicom(series.resolve("slice002.dcm"), "2.25.302", "2.25.401", 2.0);
+        var scanned = new GuiI1Scanner().scan(GuiI1Scanner.Direction.DICOM_TO_NIFTI, in);
+        assertEquals(1, scanned.candidates().size());
+        assertTrue(scanned.candidates().getFirst().eligible());
+        var result = new GuiI1RecursiveForwardBatch(new GuiI1Execution())
+                .execute(scanned, out, message -> {});
+        assertEquals(GuiI1Execution.State.VERIFIED, result.state(), result.summary());
+        Path nifti = out.resolve("Patient_003/Visit_01/T2/series-2.25.401.nii");
+        assertTrue(Files.isRegularFile(nifti));
+        byte[] b = Files.readAllBytes(nifti);
+        assertEquals(352 + 8 * Short.BYTES, b.length);
+        java.nio.ByteBuffer header = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        assertEquals(2, header.getShort(42));
+        assertEquals(2, header.getShort(44));
+        assertEquals(2, header.getShort(46));
+        assertEquals(1, header.getShort(352)); // raw sample from first synthetic slice
+        assertEquals(4, header.getShort(358));
+    }
+
     private static void writeDicom(Path path, String sopUid, String seriesUid) throws Exception {
+        writeDicom(path, sopUid, seriesUid, 0.0);
+    }
+
+    private static void writeDicom(Path path, String sopUid, String seriesUid, double z) throws Exception {
         Attributes a = new Attributes();
         a.setString(Tag.SOPClassUID, VR.UI, UID.MRImageStorage);
         a.setString(Tag.SOPInstanceUID, VR.UI, sopUid);
@@ -221,7 +248,7 @@ final class GuiI1RecursiveForwardBatchTest {
         a.setInt(Tag.Columns, VR.US, 2);
         a.setString(Tag.PixelSpacing, VR.DS, "1", "1");
         a.setString(Tag.ImageOrientationPatient, VR.DS, "1", "0", "0", "0", "1", "0");
-        a.setString(Tag.ImagePositionPatient, VR.DS, "0", "0", "0");
+        a.setString(Tag.ImagePositionPatient, VR.DS, "0", "0", Double.toString(z));
         a.setString(Tag.SpacingBetweenSlices, VR.DS, "2");
         a.setString(Tag.PhotometricInterpretation, VR.CS, "MONOCHROME2");
         a.setInt(Tag.SamplesPerPixel, VR.US, 1);
