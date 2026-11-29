@@ -101,6 +101,10 @@ public final class GuiI1DicomPreparation implements AutoCloseable {
         return s.append('"').toString();
     }
     public static GuiI1DicomPreparation prepare(GuiI1Scanner.ScanResult scan, List<Integer> selected, Path output) throws IOException {
+        return prepare(scan, selected, output, false);
+    }
+    static GuiI1DicomPreparation prepare(GuiI1Scanner.ScanResult scan, List<Integer> selected,
+                                          Path output, boolean recursiveUidNames) throws IOException {
         Snapshot frozen = scan.snapshot() == null ? capture(scan.input()) : scan.snapshot();
         revalidate(frozen);
         boolean oneFile = Files.isRegularFile(frozen.root(),LinkOption.NOFOLLOW_LINKS);
@@ -118,11 +122,12 @@ public final class GuiI1DicomPreparation implements AutoCloseable {
             Set<String> stems = new HashSet<>();
             for (int index : selected) {
                 var candidate = scan.candidates().get(index); ordinal++;
-                String stem = GuiI1Execution.niftiFilename(oneFile
-                        ? Path.of(frozen.root().getFileName().toString().replaceFirst("(?i)\\.dcm$", ""))
-                        : candidate.directory());
-                stem = stem.substring(0, stem.length() - 4);
-                if (scan.candidates().stream().filter(c -> c.directory().equals(candidate.directory())).count() > 1)
+                String stem = recursiveUidNames ? "series-" + candidate.seriesUid()
+                        : GuiI1Execution.niftiFilename(oneFile
+                            ? Path.of(frozen.root().getFileName().toString().replaceFirst("(?i)\\.dcm$", ""))
+                            : candidate.directory()).replaceFirst("(?i)\\.nii$", "");
+                if (!recursiveUidNames && scan.candidates().stream()
+                        .filter(c -> c.directory().equals(candidate.directory())).count() > 1)
                     stem = stem.substring(0, Math.min(stem.length(), 80)) + "-series-" + (index+1);
                 if (!stems.add(stem.toLowerCase(Locale.ROOT))) {
                     stem = stem.substring(0, Math.min(stem.length(), 80)) + "-series-" + ordinal;
